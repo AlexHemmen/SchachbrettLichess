@@ -148,6 +148,4 @@ Die LED-Kette beginnt oben links, läuft acht Felder nach rechts, dann eine Reih
 
 Strom: 5 V mit mindestens 3 A für LEDs und ESP32, gemeinsame Masse, ein Kondensator mit etwa 1000 µF an den LEDs, die LEDs in mehreren Zeilen einspeisen. Die erste LED entweder über eine 1N4007 versorgen (siehe Blatt 1) oder einen 74HCT125 als Pegelwandler nehmen. Die Helligkeit stellst du in der `config.h` bei `LED_BRIGHTNESS` ein, bei 64 LEDs und 3 A besser nicht über etwa 120.
 
-## Hinweis fürs Repo
 
-Die `config.h` enthält WLAN-Passwort, Lichess-Token und OTA-Passwort und steht deshalb in der `.gitignore`. Eingecheckt ist nur `config.example.h` mit Platzhaltern. Wurde ein Token versehentlich veröffentlicht, auf lichess.org/account/oauth/token widerrufen und ein neues anlegen.
