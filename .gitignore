@@ -1,0 +1,8 @@
+# Zugangsdaten (WLAN, Lichess-Token, OTA-Passwort)
+firmware/schachbrett/config.h
+
+# macOS / Python / R
+.DS_Store
+__pycache__/
+*.pyc
+.Rhistory
