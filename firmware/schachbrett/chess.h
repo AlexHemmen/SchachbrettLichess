@@ -282,4 +282,21 @@ inline bool matchOccupancy(const Position& p, uint64_t occ, Move& found) {
   return false;
 }
 
+// Wie matchOccupancy, beachtet aber, welche Felder zwischendurch leer waren (lifted).
+// Beim Schlagen bleibt das Zielfeld am Ende besetzt: nur wenn es kurz leer war, ist der Zug eindeutig.
+// sure = false: passt nur zur Belegung (z. B. Figur erst angehoben) und darf nicht automatisch raus.
+inline bool matchMove(const Position& p, uint64_t occ, uint64_t lifted, Move& found, bool& sure) {
+  Move list[256];
+  int n = genLegal(p, list);
+  bool any = false;
+  sure = false;
+  for (int i = 0; i < n; i++) {
+    if (occupancy(apply(p, list[i])) != occ) continue;
+    bool capture = p.sq[list[i].to] != ' ';
+    if (!capture || ((lifted >> list[i].to) & 1)) { found = list[i]; sure = true; return true; }
+    if (!any) { found = list[i]; any = true; }
+  }
+  return any;
+}
+
 }  // namespace chess

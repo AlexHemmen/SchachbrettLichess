@@ -39,6 +39,11 @@ bool gameActive = false;
 bool synced = false;         // Brett stimmt mit pos ueberein
 bool sending = false;
 uint32_t sendingSince = 0;
+bool promoPending = false;   // Umwandlung wartet auf die Wahl der Figur
+Move promoMove;
+constexpr uint32_t AUTO_SEND_MS = 2000;   // so lange muss die Figur ruhig stehen
+uint64_t liftedMask = 0;     // Felder, die in diesem Zug schon einmal leer waren
+int autoSentFor = -1;        // Zugnummer, fuer die schon automatisch gesendet wurde
 
 uint64_t occ = 0;            // gemessene Belegung (Feldindex, a1 = 0), fuer die Spielerfarbe gedreht
 uint64_t stableRaw = 0;      // Rohwert: Bit = zeile*8 + spalte
@@ -109,15 +114,20 @@ void scanLoop() {
 
 // ---------- Taster ----------
 void handleConfirm();
+volatile bool btnPressed = false;
+volatile uint32_t btnEdge = 0;
+
+void IRAM_ATTR buttonIsr() {   // merkt sich den Druck auch waehrend eines Netzwerkaufrufs
+  uint32_t now = millis();
+  if (digitalRead(BTN_PIN) == LOW && now - btnEdge > 50) btnPressed = true;
+  btnEdge = now;
+}
+
 void buttonLoop() {
-  static bool last = HIGH;
-  static uint32_t t = 0;
-  bool v = digitalRead(BTN_PIN);
-  if (v != last && millis() - t > 40) {
-    t = millis();
-    last = v;
-    if (v == LOW) handleConfirm();
-  }
+  if (!btnPressed) return;
+  btnPressed = false;
+  for (int i = 0; i < 6; i++) { delay(6); scanLoop(); }   // Belegung frisch einlesen
+  handleConfirm();
 }
 
 // ---------- Lichess HTTP ----------
@@ -138,6 +148,37 @@ int lichess(const char* method, const String& path, const String& body, String* 
   if (resp) *resp = (code > 0) ? http.getString() : String("");
   http.end();
   return code;
+}
+
+// Eigene Verbindung fuer Zuege: bleibt offen, damit beim Senden kein neuer TLS-Aufbau noetig ist
+WiFiClientSecure moveClient;
+HTTPClient moveHttp;
+uint32_t moveUsed = 0;
+
+int moveRequest(bool post, const String& path) {
+  if (!moveHttp.begin(moveClient, "https://lichess.org" + path)) return -1;
+  moveHttp.setTimeout(8000);
+  moveHttp.addHeader("Authorization", String("Bearer ") + LICHESS_TOKEN);
+  moveHttp.addHeader("User-Agent", "ESP32-Chessboard");
+  int code = post ? moveHttp.POST("") : moveHttp.GET();
+  if (code > 0) moveHttp.getString();   // Antwort ganz lesen, sonst ist die Verbindung nicht wiederverwendbar
+  moveHttp.end();
+  if (code < 0) moveClient.stop();
+  moveUsed = millis();
+  return code;
+}
+
+// Verbindung vorwaermen: wenn du an den Zug kommst, danach alle 30 s, aber nie waehrend eine Figur angehoben ist
+void warmLoop() {
+  static int warmedFor = -1;
+  if (state != ST_PLAY || !gameActive || !myTurn() || !synced || sending) return;
+  bool lifted = occ != occupancy(pos);
+  bool newTurn = warmedFor != moveCount;
+  bool stale = millis() - moveUsed > 30000;
+  if (!lifted && (newTurn || stale)) {
+    warmedFor = moveCount;
+    moveRequest(false, "/api/account");
+  }
 }
 
 void fetchAccount() {
@@ -208,6 +249,8 @@ void applyState(JsonVariantConst s) {
 
   gameActive = (strcmp(status, "started") == 0 || strcmp(status, "created") == 0);
   sending = false;
+  promoPending = false;
+  liftedMask = 0;
   synced = (occ == occupancy(pos));
   if (!gameActive) {
     resultText = resultFrom(status, s["winner"] | "");
@@ -261,7 +304,7 @@ void pollStream() {
 void loadGame(const String& id) {
   gameId = id;
   setStart(pos);
-  moveCount = 0; lastMove = ""; resultText = ""; sending = false; synced = false;
+  moveCount = 0; lastMove = ""; resultText = ""; sending = false; synced = false; promoPending = false; liftedMask = 0; autoSentFor = -1;
   gameActive = true;
   state = ST_LOADING;
   loadingSince = millis();
@@ -274,16 +317,21 @@ void leaveGame() {
   state = ST_IDLE;
   gameId = "";
   gameActive = false;
+  promoPending = false;
 }
 
 // ---------- Bedienung ----------
+void submitMove(Move m);
 void sendMove(const char* uci) {
-  String r;
-  int code = lichess("POST", String("/api/board/game/") + gameId + "/move/" + uci, "", &r);
+  String path = String("/api/board/game/") + gameId + "/move/" + uci;
+  uint32_t t0 = millis();
+  int code = moveRequest(true, path);
+  if (code < 0) code = moveRequest(true, path);   // Verbindung war tot: einmal neu versuchen
+  Serial.printf("Zug %s: HTTP %d nach %lu ms\n", uci, code, (unsigned long)(millis() - t0));
   if (code == 200) {
     sending = true;
     sendingSince = millis();
-    setMessage(String("Gesendet: ") + uci, 3000);
+    setMessage(String("Gesendet: ") + uci + " (" + String((millis() - t0) / 1000.0f, 1) + " s)", 3000);
   } else {
     setMessage("Fehler " + String(code) + ": Zug nicht angenommen", 6000);
     synced = false;   // LEDs zeigen, wie der alte Stand wiederhergestellt wird
@@ -300,13 +348,13 @@ void handleConfirm() {
       if (!gameActive) break;
       if (!myTurn()) { setMessage("Gegner ist am Zug"); break; }
       if (sending) break;
+      promoPending = false;   // erneuter Tastendruck prueft die Stellung neu
       if (!synced) { setMessage("Erst Gegnerzug ausfuehren"); break; }
       if (occ == occupancy(pos)) { setMessage("Noch kein Zug gemacht"); break; }
       Move m;
-      if (matchOccupancy(pos, occ, m)) {
-        char u[6];
-        toUci(m, u);
-        sendMove(u);
+      bool sure;
+      if (matchMove(pos, occ, liftedMask, m, sure)) {
+        submitMove(m);
       } else {
         setMessage("Ungueltig - Zug zuruecknehmen", 6000);
         synced = false;
@@ -316,6 +364,46 @@ void handleConfirm() {
     case ST_OVER: leaveGame(); break;
     default: break;
   }
+}
+
+void submitMove(Move m) {
+  autoSentFor = moveCount;
+  if (m.promo) {        // erst die Figur auf der Webseite waehlen
+    promoMove = m;
+    promoPending = true;
+    setMessage("Umwandlung: Figur waehlen", 6000);
+    return;
+  }
+  char u[6];
+  toUci(m, u);
+  sendMove(u);
+}
+
+// Sendet von selbst, sobald ein eindeutiger Zug 2 s lang steht
+void autoLoop() {
+  static uint64_t lastOcc = 0;
+  static uint32_t since = 0;
+  if (occ != lastOcc) { lastOcc = occ; since = millis(); }
+  if (state != ST_PLAY || !gameActive || !myTurn() || !synced || sending) return;
+  uint64_t expect = occupancy(pos);
+  if (occ == expect) { liftedMask = 0; promoPending = false; autoSentFor = -1; return; }
+  liftedMask |= expect & ~occ;
+  if (autoSentFor == moveCount || millis() - since < AUTO_SEND_MS) return;
+  Move m;
+  bool sure;
+  if (matchMove(pos, occ, liftedMask, m, sure) && sure) submitMove(m);
+}
+
+// Wahl der Umwandlungsfigur von der Webseite: q, r, b oder n
+void choosePromotion(char p) {
+  if (state != ST_PLAY || !promoPending || sending || !gameActive) return;
+  if (p != 'q' && p != 'r' && p != 'b' && p != 'n') return;
+  if (occ != occupancy(chess::apply(pos, promoMove))) { setMessage("Erst die Figur aufs Feld stellen"); return; }
+  promoMove.promo = p;
+  promoPending = false;
+  char u[6];
+  toUci(promoMove, u);
+  sendMove(u);
 }
 
 // ---------- LEDs ----------
@@ -352,6 +440,13 @@ void renderLeds() {
           bool e = (expect >> s) & 1, o = (occ >> s) & 1;
           if (!fix || (e == o)) setSq(s, col(70, 55, 0));
         }
+      }
+    }
+    if (state == ST_PLAY && !fix) {                                  // eigener Zug: Aenderung sofort zeigen
+      for (int s = 0; s < 64; s++) {
+        bool e = (expect >> s) & 1, o = (occ >> s) & 1;
+        if (e && !o) setSq(s, col(0, 90, 255));                       // angehoben
+        else if (!e && o) setSq(s, col(0, 120, 0));                   // neu hingestellt
       }
     }
     if (state == ST_PLAY && !fix && inCheck(pos)) {                  // Schach: Koenig blinkt rot
@@ -394,6 +489,7 @@ String fmtTime(long ms) {
 
 long remaining(bool white) {
   long t = white ? wtime : btime;
+  if (t >= 1900000000L) return t;   // ohne Uhr
   if (gameActive && moveCount >= 2 && pos.whiteToMove == white) t -= (long)(millis() - clockStamp);
   return t < 0 ? 0 : t;
 }
@@ -444,7 +540,8 @@ void drawOled() {
     else if (!synced && lastMove.length()) { l1 = "Gegnerzug: " + lastMove; l2 = "Figuren so stellen"; }
     else if (!synced) l1 = "Brett angleichen";
     else if (sending) l1 = "Sende Zug...";
-    else if (myTurn()) { l1 = "Du bist dran"; l2 = "Knopf = Zug senden"; }
+    else if (promoPending) { l1 = "Umwandlung"; l2 = "Am Handy waehlen"; }
+    else if (myTurn()) { l1 = "Du bist dran"; l2 = "Zug geht nach 2 s"; }
     else { l1 = "Gegner denkt..."; }
     oled.drawStr(0, 53, l1.c_str());
     if (l2.length()) oled.drawStr(0, 64, l2.c_str());
@@ -483,11 +580,12 @@ void apiStatus() {
   d["board"] = b;
   d["occ"] = o;
   d["last"] = lastMove;
-  d["wt"] = wtime;
-  d["bt"] = btime;
+  d["wt"] = remaining(true);    // Restzeit jetzt, nicht Stand beim letzten Zug
+  d["bt"] = remaining(false);
   d["turnW"] = pos.whiteToMove;
   d["run"] = gameActive && moveCount >= 2 && (state == ST_PLAY || state == ST_SETUP);
   d["synced"] = synced;
+  d["promo"] = promoPending;
   d["msg"] = (millis() < messageUntil) ? message : (state == ST_OVER ? resultText : String(""));
   sendJson(d);
 }
@@ -636,6 +734,7 @@ void setupServer() {
   server.on("/api/new", HTTP_POST, apiNew);
   server.on("/api/pair", HTTP_POST, apiPair);
   server.on("/api/confirm", HTTP_POST, []() { handleConfirm(); server.send(200, "text/plain", "ok"); });
+  server.on("/api/promote", HTTP_POST, []() { choosePromotion(server.arg("p")[0]); server.send(200, "text/plain", "ok"); });
   server.on("/api/leave", HTTP_POST, []() { leaveGame(); server.send(200, "text/plain", "ok"); });
   server.on("/api/resign", HTTP_POST, apiResign);
   server.begin();
@@ -661,6 +760,9 @@ void setup() {
     pinMode(ROW_PINS[i], ROW_PINS[i] >= 34 ? INPUT : INPUT_PULLUP);
   }
   pinMode(BTN_PIN, BTN_PIN >= 34 ? INPUT : INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(BTN_PIN), buttonIsr, CHANGE);
+  moveClient.setInsecure();
+  moveHttp.setReuse(true);
 
   Wire.begin(SDA_PIN, SCL_PIN);
   oled.begin();
@@ -704,6 +806,8 @@ void loop() {
   buttonLoop();
   pollStream();
   pairLoop();
+  warmLoop();
+  autoLoop();
 
   if (state == ST_PLAY || state == ST_SETUP) {
     if (occ == occupancy(pos)) synced = true;

@@ -40,6 +40,8 @@ select,input{background:#2d333b;color:var(--tx);border:0;border-radius:8px;paddi
 <div class="row"><span id="opp">-</span><span class="time" id="to">--:--</span></div>
 <div class="row"><span>Du</span><span class="time" id="tm">--:--</span></div>
 <p class="msg" id="msg"></p>
+<div id="promo" style="display:none;margin-bottom:10px"><div class="mu" style="margin-bottom:6px">Umwandeln in:</div>
+<div class="row" style="flex-wrap:wrap;justify-content:flex-start"><button class="p" data-p="q">&#9819; Dame</button><button data-p="r">&#9820; Turm</button><button data-p="b">&#9821; L&auml;ufer</button><button data-p="n">&#9822; Springer</button></div></div>
 <div class="row"><button class="p" id="ok">OK / Zug senden</button>
 <button id="leave">Menue</button><button class="r" id="res">Aufgeben</button></div></div>
 <div class="card" id="gcard"><h2>Meine Partien</h2><div id="games" class="mu">Lade...</div>
@@ -79,7 +81,7 @@ function tick(){const st=S.state;if(!st)return;const dt=Date.now()-clk.t;
  const mine=(S.turnW===me);$('tm').classList.toggle('act',S.run&&mine);$('to').classList.toggle('act',S.run&&!mine);}
 async function poll(){try{const r=await fetch('/api/status');S=await r.json();clk.t=Date.now();
  $('stt').textContent=(SN[S.state]||'')+(S.ip?'  ('+S.ip+')':'');$('opp').textContent=S.opp||'Gegner';
- $('msg').textContent=S.msg||'';$('ok').disabled=!(S.state==='setup'||S.state==='play'||S.state==='over');
+ $('msg').textContent=S.msg||'';$('promo').style.display=S.promo?'block':'none';$('ok').disabled=!(S.state==='setup'||S.state==='play'||S.state==='over');
  $('res').disabled=S.state!=='play';$('leave').disabled=false;
  $('gcard').style.opacity=(S.state==='idle'||S.state==='over')?1:.5;draw();tick();}catch(e){$('msg').textContent='Keine Verbindung zum Brett';}
  setTimeout(poll,600);}
@@ -94,6 +96,7 @@ async function games(){$('games').textContent='Lade...';try{const r=await fetch(
   const bt=document.createElement('button');bt.className='p';bt.textContent=g.ok?'Laden':'nicht moeglich';bt.disabled=!g.ok;
   bt.onclick=async()=>{$('msg').textContent='Lade...';await post('/api/load',{id:g.id});};
   d.appendChild(t);d.appendChild(bt);$('games').appendChild(d);});}catch(e){$('games').textContent='Fehler beim Laden';}}
+document.querySelectorAll('#promo button').forEach(x=>x.onclick=()=>post('/api/promote',{p:x.dataset.p}));
 $('ok').onclick=()=>post('/api/confirm');$('leave').onclick=()=>post('/api/leave');
 $('res').onclick=()=>{if(confirm('Wirklich aufgeben?'))post('/api/resign');};
 $('rel').onclick=games;

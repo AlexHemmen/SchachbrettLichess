@@ -47,7 +47,7 @@ Eine Partie läuft immer in drei Phasen: wählen, aufstellen und bestätigen, sp
     - Gegner suchen: Lichess-Namen eintragen, Zeit wählen. Das Brett sendet die Herausforderung. Die Partie startet, sobald der Gegner sie annimmt, das Brett wartet bis zu zwei Minuten.
 3. **Aufstellen.** Das Brett lädt die Stellung. Stelle die Figuren so, wie die LEDs es zeigen (Farben im nächsten Abschnitt). Die Seite zeigt zusätzlich, welche Figurenart auf welches Feld gehört, denn die LEDs zeigen nur belegt oder leer.
 4. **Bestätigen.** Wenn alles steht, drückst du den Taster. Stimmt die Aufstellung noch nicht, meldet die Seite das. Stimmt sie, beginnt die Partie mit "Viel Erfolg!".
-5. **Dein Zug.** Ziehe die Figur und drücke den Taster. Das Brett prüft, ob die Stellung zu genau einem legalen Zug passt, und sendet ihn an Lichess. Bei Schlagen nimmst du die geschlagene Figur vom Brett, bei Rochade bewegst du König und Turm.
+5. **Dein Zug.** Ziehe die Figur. Passt die Stellung 2 Sekunden lang zu einem legalen Zug, sendet das Brett ihn von selbst an Lichess, mit dem Taster geht es sofort. Bei Schlagen nimmst du die geschlagene Figur vom Brett und stellst deine auf das Feld. Bei der Rochade ziehst du **zuerst den König**, dann den Turm, sonst wird ein Turmzug gesendet.
 6. **Zug des Gegners.** Die LEDs zeigen, was du nachziehen musst. Das Brett erkennt selbst, wenn die Stellung stimmt, du drückst nichts. Der letzte Zug leuchtet gelb.
 7. **Ende.** Bei Matt, Aufgabe, Remis oder Zeit pulsiert das ganze Brett. Mit dem Taster verlässt du die Partie. Aufgeben kannst du auf der Seite mit "Aufgeben".
 
@@ -56,7 +56,7 @@ Hast du einen Zug falsch gemacht und das Brett meldet "Ungültig", stelle die Fi
 ### Grenzen
 
 - Nur Standardschach.
-- Bauernumwandlung: immer in die Dame.
+- Bauernumwandlung: Nach dem Taster wählst du auf der Webseite Dame, Turm, Läufer oder Springer.
 - Das Brett erkennt nur "belegt" oder "frei". Die Software rechnet die Stellung mit.
 - Die Board-API erlaubt Rapid, Classical und Fernschach. Blitz geht nur bei direkten Herausforderungen und gegen die Maschine.
 - Die Webseite hat keine Anmeldung: Jeder im WLAN kann sie bedienen.
